@@ -33,7 +33,7 @@ spec:
 
       - name: flask
 
-        image: santhoshreddya/flask-app:latest
+        image: santhoshreddya/flask-test:latest
 
         imagePullPolicy: Always
 
