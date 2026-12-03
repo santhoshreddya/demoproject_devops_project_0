@@ -1,3 +1,4 @@
+
 pipeline {
   agent any
 
@@ -18,14 +19,19 @@ pipeline {
     stage('Checkout') {
       steps { checkout scm }
     }
+
     stage('Build Docker Image') {
       steps {
         sh 'docker build --pull --tag ${IMAGE_REPOSITORY}:${BUILD_NUMBER} application'
       }
     }
+
     stage('Tag Image') {
-      steps { sh 'docker tag ${IMAGE_REPOSITORY}:${BUILD_NUMBER} ${IMAGE_REPOSITORY}:latest' }
+      steps {
+        sh 'docker tag ${IMAGE_REPOSITORY}:${BUILD_NUMBER} ${IMAGE_REPOSITORY}:latest'
+      }
     }
+
     stage('Push Image') {
       steps {
         sh '''
@@ -37,9 +43,13 @@ pipeline {
         '''
       }
     }
+
     stage('Verify Kubernetes Cluster') {
-      steps { sh 'kubectl version --client && kubectl get nodes' }
+      steps {
+        sh 'kubectl version --client && kubectl get nodes'
+      }
     }
+
     stage('Deploy Application') {
       steps {
         sh '''
@@ -49,6 +59,7 @@ pipeline {
         '''
       }
     }
+
     stage('Rolling Update') {
       steps {
         sh '''
@@ -57,9 +68,13 @@ pipeline {
         '''
       }
     }
+
     stage('Rollout Status') {
-      steps { sh 'kubectl -n demo rollout status deployment/flask-app --timeout=180s' }
+      steps {
+        sh 'kubectl -n demo rollout status deployment/flask-app --timeout=180s'
+      }
     }
+
     stage('Verify Deployment') {
       steps {
         sh '''
@@ -73,11 +88,20 @@ pipeline {
 
   post {
     unsuccessful {
-      sh 'kubectl -n demo rollout undo deployment/flask-app || true'
+      script {
+        node {
+          sh 'kubectl -n demo rollout undo deployment/flask-app || true'
+        }
+      }
     }
+
     always {
-      sh 'docker image rm ${IMAGE_REPOSITORY}:${BUILD_NUMBER} ${IMAGE_REPOSITORY}:latest 2>/dev/null || true'
-      cleanWs(deleteDirs: true, notFailBuild: true)
+      script {
+        node {
+          sh 'docker image rm ${IMAGE_REPOSITORY}:${BUILD_NUMBER} ${IMAGE_REPOSITORY}:latest 2>/dev/null || true'
+          cleanWs(deleteDirs: true, notFailBuild: true)
+        }
+      }
     }
   }
 }
