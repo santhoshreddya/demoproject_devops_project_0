@@ -8,12 +8,11 @@ pipeline {
         timestamps()
         timeout(time: 30, unit: 'MINUTES')
     }
-environment {
-    IMAGE_REPOSITORY = 'santhoshreddya/flask-test'
-    DOCKERHUB_CREDENTIALS = credentials('dockerhub-creds')
-    KUBECONFIG = '/var/lib/jenkins/.kube/config'
-}
-   
+
+    environment {
+        IMAGE_REPOSITORY = 'santhoshreddya/flask-test'
+        DOCKERHUB_CREDENTIALS = credentials('dockerhub-creds')
+        KUBECONFIG = '/var/lib/jenkins/.kube/config'
     }
 
     stages {
