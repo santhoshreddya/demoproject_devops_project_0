@@ -1,124 +1,185 @@
-
 pipeline {
+
     agent any
 
-    options {
-        buildDiscarder(logRotator(numToKeepStr: '20'))
-        disableConcurrentBuilds()
-        timestamps()
-        timeout(time: 30, unit: 'MINUTES')
-    }
-
     environment {
-        IMAGE_REPOSITORY = 'santhoshreddya/flask-test'
-        DOCKERHUB_CREDENTIALS = credentials('dockerhub-creds')
-        KUBECONFIG = '/var/lib/jenkins/.kube/config'
+
+        IMAGE_NAME = "santhoshreddya/flask-test"
+        TAG = "${BUILD_NUMBER}"
+        KUBECONFIG = "/var/lib/jenkins/.kube/config"
+
     }
 
     stages {
 
-        stage('Checkout') {
+        stage('Checkout Source Code') {
+
             steps {
                 checkout scm
             }
+
+        }
+
+        stage('Verify Workspace') {
+
+            steps {
+
+                sh '''
+                pwd
+                ls -lrt
+                '''
+
+            }
+
         }
 
         stage('Build Docker Image') {
-            steps {
-                sh 'docker build --pull --tag ${IMAGE_REPOSITORY}:${BUILD_NUMBER} application'
-            }
-        }
 
-        stage('Tag Image') {
             steps {
-                sh 'docker tag ${IMAGE_REPOSITORY}:${BUILD_NUMBER} ${IMAGE_REPOSITORY}:latest'
-            }
-        }
 
-        stage('Push Image') {
-            steps {
                 sh '''
-                    set +x
-                    echo "$DOCKERHUB_CREDENTIALS_PSW" | docker login --username "$DOCKERHUB_CREDENTIALS_USR" --password-stdin
-
-                    docker push "${IMAGE_REPOSITORY}:${BUILD_NUMBER}"
-                    docker push "${IMAGE_REPOSITORY}:latest"
-
-                    docker logout
+                docker build -t $IMAGE_NAME:$TAG application/
+                docker tag $IMAGE_NAME:$TAG $IMAGE_NAME:latest
                 '''
+
             }
+
+        }
+
+        stage('Docker Login') {
+
+            steps {
+
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'dockerhub-creds',
+                        usernameVariable: 'DOCKER_USER',
+                        passwordVariable: 'DOCKER_PASS'
+                    )
+                ]) {
+
+                    sh '''
+                    echo "$DOCKER_PASS" | docker login \
+                    -u "$DOCKER_USER" \
+                    --password-stdin
+                    '''
+
+                }
+
+            }
+
+        }
+
+        stage('Push Docker Image') {
+
+            steps {
+
+                sh '''
+                docker push $IMAGE_NAME:$TAG
+                docker push $IMAGE_NAME:latest
+                '''
+
+            }
+
         }
 
         stage('Verify Kubernetes Cluster') {
+
             steps {
+
                 sh '''
-                    kubectl version --client
-                    kubectl get nodes
+                export KUBECONFIG=$KUBECONFIG
+                kubectl get nodes
                 '''
+
             }
+
         }
 
         stage('Deploy Application') {
+
             steps {
+
                 sh '''
+
+                export KUBECONFIG=$KUBECONFIG
+
+                if kubectl get deployment flask-deployment >/dev/null 2>&1
+                then
+
+                    echo "Deployment already exists"
+
+                    kubectl set image deployment/flask-deployment \
+                    flask=$IMAGE_NAME:$TAG
+
+                else
+
+                    echo "First Deployment"
+
                     kubectl apply -f kubernetes/namespace.yaml
+
                     kubectl apply -f kubernetes/deployment.yaml
+
                     kubectl apply -f kubernetes/service.yaml
+
+                    kubectl set image deployment/flask-deployment \
+                    flask=$IMAGE_NAME:$TAG
+
+                fi
+
                 '''
+
             }
+
         }
 
-        stage('Rolling Update') {
-            steps {
-                sh '''
-                    kubectl -n demo set image deployment/flask-deployment flask=${IMAGE_REPOSITORY}:${BUILD_NUMBER}
+        stage('Wait For Rollout') {
 
-                    kubectl -n demo set env deployment/flask-deployment APP_VERSION=${BUILD_NUMBER}
-                '''
-            }
-        }
-
-        stage('Rollout Status') {
             steps {
+
                 sh '''
-                    kubectl -n demo rollout status deployment/flask-deployment --timeout=180s
+
+                export KUBECONFIG=$KUBECONFIG
+
+                kubectl rollout status deployment/flask-deployment \
+                --timeout=300s
+
                 '''
+
             }
+
         }
 
         stage('Verify Deployment') {
+
             steps {
+
                 sh '''
-                    kubectl -n demo get pods -o wide
-                    kubectl -n demo get deployment flask-deployment
-                    kubectl -n demo get service
+
+                export KUBECONFIG=$KUBECONFIG
+
+                echo "========== Deployments =========="
+
+                kubectl get deployment
+
+                echo "========== Pods =========="
+
+                kubectl get pods -o wide
+
+                echo "========== Services =========="
+
+                kubectl get svc
+
+                echo "========== Images =========="
+
+                kubectl describe deployment flask-deployment | grep Image
+
                 '''
+
             }
+
         }
+
     }
 
-    post {
-
-        unsuccessful {
-            script {
-                node {
-                    sh '''
-                        kubectl -n demo rollout undo deployment/flask-deployment || true
-                    '''
-                }
-            }
-        }
-
-        always {
-            script {
-                node {
-                    sh '''
-                        docker image rm "${IMAGE_REPOSITORY}:${BUILD_NUMBER}" "${IMAGE_REPOSITORY}:latest" 2>/dev/null || true
-                    '''
-
-                    cleanWs(deleteDirs: true, notFailBuild: true)
-                }
-            }
-        }
-    }
 }
